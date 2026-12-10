@@ -67,7 +67,7 @@
 ### 3. 메인 서버 디스크 부족과 배포 실패 은폐
 - **문제**: 멜로디 추출 컨테이너가 추가된 메모리 약 1.8GB 서버에서, 배포 때마다 서버에서 이미지를 빌드하며 메모리와 디스크가 부족해졌습니다. 디스크 여유가 1.2GB까지 줄어 빌드가 실패했지만, 배포 스크립트가 실패를 성공으로 표시해 발견이 늦어졌습니다.
 - **해결**: 미사용 Docker 이미지를 정리해 약 1.7GB를 확보하고 스왑 2GB를 추가했습니다. 스왑이 다시 디스크를 차지하자 EBS를 8GB에서 20GB로 서버 중단 없이 확장했습니다.
-- **재발 방지**: 실패를 성공으로 표시하던 배포 워크플로를 수정하고, 같은 상황에서 따라 할 수 있는 장애 대응 절차서를 남겼습니다. → [장애 대응 절차서](./infra/ec2)
+- **재발 방지**: 실패를 성공으로 표시하던 배포 워크플로를 수정하고, 같은 상황에서 따라 할 수 있는 장애 대응 절차서를 남겼습니다. → [장애 대응 절차서](./infra/ec2/README.md)
 
 ### 4. AI 서버의 S3 접근 권한 충돌
 - **문제**: 분리된 AI 서버가 S3에서 음성 파일을 가져올 때 권한 충돌로 전송이 간헐적으로 실패했습니다.
@@ -78,9 +78,17 @@
 
 ## Database Schema (Core Tables)
 
+`Member → Humming → MelodyScore → MusicGeneration` 순서로 이어지며, 전체 컬럼과 정책은 [ERD 문서](./infra/db/ERD.md)에 정리되어 있습니다.
+
 | Table | Description | Key Columns |
 |---|---|---|
-| **Member** | 브라우저 세션을 독립된 사용자로 식별 | `uuid`(PK), `created_at` |
-| **Humming** | 사용자가 녹음한 원본 오디오 | `humming_id`(PK), `uuid`(FK), `s3_file_url`, `duration_seconds` |
-| **MelodyScore** | 허밍에서 추출한 초기 악보와 사용자가 수정한 악보 | `melody_id`(PK), `humming_id`(FK), `notes_data`(LONGTEXT) |
-| **MusicGeneration** | AI 편곡 작업 상태와 완성곡 메타데이터 | `generation_id`(PK), `parent_generation_id`(Self FK), `status`(PROCESSING / COMPLETED / FAILED), `result_s3_url` |
+| **Member** | 기기 고유 UUID로 식별하는 게스트 사용자 | `uuid`(PK) |
+| **Humming** | 사용자가 업로드한 허밍 오디오 메타데이터 | `humming_id`(PK), `uuid`(FK), `s3_file_url` |
+| **MelodyScore** | 허밍에서 추출한 멜로디(악보). 웹 에디터에서 수정 가능 | `melody_id`(PK), `humming_id`(FK), `notes_data` |
+| **MusicGeneration** | AI 음악 생성 결과와 버전 이력 | `generation_id`(PK), `melody_id`(FK), `parent_generation_id`, `root_generation_id`, `task_id`(UK), `status` |
+
+**버전 관리 구조**
+- 곡의 일부 구간을 다시 생성하면 원본 행을 수정하지 않고, `parent_generation_id`가 수정 대상을 가리키는 새 행을 추가합니다.
+- 같은 곡의 버전은 `root_generation_id`로 묶고, 버전 번호는 별도 컬럼 없이 유효한 버전의 순서로 계산합니다.
+- 이전 버전으로 되돌리면 이후 버전을 `deleted_at`으로 soft delete 처리합니다.
+- 작업 상태: `PROCESSING` / `COMPLETED` / `FAILED` / `CANCELED`
